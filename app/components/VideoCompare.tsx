@@ -53,8 +53,25 @@ type Shape =
   | { k: "line"; a: Pt; b: Pt; c: string }
   | { k: "circle"; a: Pt; r: number; c: string }
   | { k: "pen"; pts: Pt[]; c: string }
-  | { k: "angle"; a: Pt; v: Pt; b: Pt; c: string };
-type Tool = "none" | "line" | "angle" | "circle" | "pen";
+  | { k: "angle"; a: Pt; v: Pt; b: Pt; c: string }
+  | { k: "arrow"; a: Pt; b: Pt; c: string }
+  | { k: "text"; a: Pt; s: string; c: string };
+type Tool = "none" | "line" | "angle" | "circle" | "pen" | "arrow" | "text" | "vline" | "hline" | "erase";
+
+// Distance (in width units) from a tap to a shape, used by the eraser.
+function segDist(p: Pt, a: Pt, b: Pt, ar: number) {
+  const px = p.x, py = p.y / ar, ax = a.x, ay = a.y / ar, bx = b.x, by = b.y / ar;
+  const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+function shapeDist(s: Shape, p: Pt, ar: number) {
+  if (s.k === "line" || s.k === "arrow") return segDist(p, s.a, s.b, ar);
+  if (s.k === "circle") return Math.abs(Math.hypot(p.x - s.a.x, (p.y - s.a.y) / ar) - s.r);
+  if (s.k === "pen") { let m = 9; for (let i = 1; i < s.pts.length; i++) m = Math.min(m, segDist(p, s.pts[i - 1], s.pts[i], ar)); return m; }
+  if (s.k === "angle") return Math.min(segDist(p, s.a, s.v, ar), segDist(p, s.v, s.b, ar));
+  return Math.max(0, Math.hypot(p.x - s.a.x, (p.y - s.a.y) / ar) - 0.03);
+}
 
 function angleDeg(a: Pt, v: Pt, b: Pt, ar: number) {
   const ux = (a.x - v.x) * ar, uy = a.y - v.y, wx = (b.x - v.x) * ar, wy = b.y - v.y;
@@ -85,6 +102,21 @@ function paintShapes(ctx: CanvasRenderingContext2D, shapes: Shape[], ox: number,
     } else if (s.k === "pen") {
       s.pts.forEach((p, i) => { const [x, y] = P(p); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
       ctx.stroke();
+    } else if (s.k === "arrow") {
+      const [x1, y1] = P(s.a), [x2, y2] = P(s.b);
+      ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      const ang = Math.atan2(y2 - y1, x2 - x1), hl = Math.max(14, w / 32);
+      ctx.beginPath();
+      ctx.moveTo(x2, y2); ctx.lineTo(x2 - hl * Math.cos(ang - 0.45), y2 - hl * Math.sin(ang - 0.45));
+      ctx.moveTo(x2, y2); ctx.lineTo(x2 - hl * Math.cos(ang + 0.45), y2 - hl * Math.sin(ang + 0.45));
+      ctx.stroke();
+    } else if (s.k === "text") {
+      const [tx, ty] = P(s.a);
+      const fs = Math.max(14, w / 26);
+      ctx.font = `700 ${fs}px sans-serif`;
+      ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.strokeText(s.s, tx, ty);
+      ctx.fillStyle = s.c; ctx.fillText(s.s, tx, ty);
+      ctx.lineWidth = lw;
     } else if (s.k === "angle") {
       const [x1, y1] = P(s.a), [vx, vy] = P(s.v), [x2, y2] = P(s.b);
       ctx.moveTo(x1, y1); ctx.lineTo(vx, vy); ctx.lineTo(x2, y2); ctx.stroke();
@@ -100,7 +132,7 @@ function paintShapes(ctx: CanvasRenderingContext2D, shapes: Shape[], ox: number,
   }
 }
 
-function DrawLayer({ shapes, tool, color, onCommit, ar }: { shapes: Shape[]; tool: Tool; color: string; onCommit: (s: Shape) => void; ar: number }) {
+function DrawLayer({ shapes, tool, color, onCommit, onErase, ar }: { shapes: Shape[]; tool: Tool; color: string; onCommit: (s: Shape) => void; onErase: (i: number) => void; ar: number }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const [draft, setDraft] = useState<Shape | null>(null);
   const [pending, setPending] = useState<Pt[]>([]);
@@ -146,6 +178,19 @@ function DrawLayer({ shapes, tool, color, onCommit, ar }: { shapes: Shape[]; too
     if (tool === "none") return;
     (e.currentTarget as HTMLCanvasElement).setPointerCapture?.(e.pointerId);
     const p = pt(e);
+    if (tool === "erase") {
+      let best = -1, bd = 0.05;
+      shapes.forEach((sh, i) => { const d = shapeDist(sh, p, ar); if (d < bd) { bd = d; best = i; } });
+      if (best >= 0) onErase(best);
+      return;
+    }
+    if (tool === "vline") { onCommit({ k: "line", a: { x: p.x, y: 0 }, b: { x: p.x, y: 1 }, c: color }); return; }
+    if (tool === "hline") { onCommit({ k: "line", a: { x: 0, y: p.y }, b: { x: 1, y: p.y }, c: color }); return; }
+    if (tool === "text") {
+      const txt = window.prompt("Type your note");
+      if (txt && txt.trim()) onCommit({ k: "text", a: p, s: txt.trim().slice(0, 60), c: color });
+      return;
+    }
     if (tool === "angle") {
       const next = [...pending, p];
       if (next.length === 3) { onCommit({ k: "angle", a: next[0], v: next[1], b: next[2], c: color }); setPending([]); } else setPending(next);
@@ -153,13 +198,14 @@ function DrawLayer({ shapes, tool, color, onCommit, ar }: { shapes: Shape[]; too
     }
     down.current = true;
     if (tool === "line") setDraft({ k: "line", a: p, b: p, c: color });
+    else if (tool === "arrow") setDraft({ k: "arrow", a: p, b: p, c: color });
     else if (tool === "circle") setDraft({ k: "circle", a: p, r: 0, c: color });
     else if (tool === "pen") setDraft({ k: "pen", pts: [p], c: color });
   }
   function onMove(e: React.PointerEvent) {
     if (!down.current || !draft) return;
     const p = pt(e);
-    if (draft.k === "line") setDraft({ ...draft, b: p });
+    if (draft.k === "line" || draft.k === "arrow") setDraft({ ...draft, b: p });
     else if (draft.k === "circle") setDraft({ ...draft, r: Math.hypot(p.x - draft.a.x, (p.y - draft.a.y) / ar) });
     else if (draft.k === "pen") setDraft({ ...draft, pts: [...draft.pts, p] });
   }
@@ -167,7 +213,7 @@ function DrawLayer({ shapes, tool, color, onCommit, ar }: { shapes: Shape[]; too
     if (!down.current) return;
     down.current = false;
     if (draft) {
-      const tiny = (draft.k === "line" && Math.hypot(draft.b.x - draft.a.x, draft.b.y - draft.a.y) < 0.01) || (draft.k === "circle" && draft.r < 0.005) || (draft.k === "pen" && draft.pts.length < 2);
+      const tiny = ((draft.k === "line" || draft.k === "arrow") && Math.hypot(draft.b.x - draft.a.x, draft.b.y - draft.a.y) < 0.01) || (draft.k === "circle" && draft.r < 0.005) || (draft.k === "pen" && draft.pts.length < 2);
       if (!tiny) onCommit(draft);
     }
     setDraft(null);
@@ -343,6 +389,7 @@ export default function VideoCompare({
       return k ? { ...m, [k]: m[k].slice(0, -1) } : m;
     });
   }
+  function erase(key: "L" | "R" | "O", i: number) { setShapes((m) => ({ ...m, [key]: m[key].filter((_, j) => j !== i) })); }
   function clearDrawing() { setShapes({ L: [], R: [], O: [] }); setTool("none"); }
   const hasDrawing = shapes.L.length + shapes.R.length + shapes.O.length > 0;
 
@@ -562,7 +609,7 @@ export default function VideoCompare({
         </select>
         <div style={{ position: "relative", width: "100%", maxWidth: `${48 * (1 / ar)}vh`, margin: "0 auto", aspectRatio: `${1 / ar}`, background: "#000", borderRadius: 8, overflow: "hidden" }}>
           {videoEl(which, clip, { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", background: "#000" })}
-          <DrawLayer shapes={shapes[which]} tool={tool} color={color} ar={1 / ar} onCommit={(s) => commit(which, s)} />
+          <DrawLayer shapes={shapes[which]} tool={tool} color={color} ar={1 / ar} onCommit={(s) => commit(which, s)} onErase={(i) => erase(which, i)} />
           {note && <div style={{ position: "absolute", left: 6, right: 6, bottom: 6, background: "rgba(0,0,0,0.72)", color: "#FFF", fontSize: 12, padding: "5px 8px", borderRadius: 6, pointerEvents: "none" }}>{note.text}</div>}
         </div>
         <div style={{ paddingTop: 22 }}>
@@ -620,7 +667,7 @@ export default function VideoCompare({
           <div style={{ position: "relative", width: "100%", maxWidth: `${56 * (1 / ovAr)}vh`, margin: "0 auto", aspectRatio: `${1 / ovAr}`, background: "#000", borderRadius: 8, overflow: "hidden" }}>
             {videoEl("L", left, { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" })}
             {videoEl("R", right, { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", opacity: ghost })}
-            <DrawLayer shapes={shapes.O} tool={tool} color={color} ar={1 / ovAr} onCommit={(s) => commit("O", s)} />
+            <DrawLayer shapes={shapes.O} tool={tool} color={color} ar={1 / ovAr} onCommit={(s) => commit("O", s)} onErase={(i) => erase("O", i)} />
           </div>
           <label style={{ color: "#D7DED9", fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
             Ghost video
@@ -678,7 +725,7 @@ export default function VideoCompare({
       <div style={{ background: "rgba(255,255,255,0.06)", borderRadius: 12, padding: 10, marginTop: 14 }}>
         <div style={{ color: "#FFF", fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Draw on the video</div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-          {([["none", "Off"], ["line", "Line"], ["angle", "Angle"], ["circle", "Circle"], ["pen", "Pen"]] as [Tool, string][]).map(([k, l]) => (
+          {([["none", "Off"], ["line", "Line"], ["arrow", "Arrow"], ["angle", "Angle"], ["circle", "Circle"], ["pen", "Pen"], ["text", "Text"], ["vline", "| Plumb"], ["hline", "\u2014 Level"], ["erase", "Erase"]] as [Tool, string][]).map(([k, l]) => (
             <button key={k} style={btn(tool === k, true)} onClick={() => { pauseBoth(); setTool(k); }}>{l}</button>
           ))}
           {COLORS.map((c) => <button key={c} onClick={() => setColor(c)} aria-label="Pick color" style={{ width: 26, height: 26, borderRadius: "50%", background: c, border: color === c ? "3px solid #B8862B" : "2px solid rgba(255,255,255,0.4)", cursor: "pointer", padding: 0 }} />)}
@@ -686,7 +733,10 @@ export default function VideoCompare({
           <button style={btn(false, true)} onClick={clearDrawing} disabled={!hasDrawing}>Clear</button>
         </div>
         {tool === "angle" && <div style={{ color: "#9FB0A6", fontSize: 12, marginTop: 6 }}>Tap three points: one end, the corner, then the other end. The angle shows at the corner.</div>}
-        {tool !== "none" && tool !== "angle" && <div style={{ color: "#9FB0A6", fontSize: 12, marginTop: 6 }}>Drag on the video to draw. Pick Off to scrub again.</div>}
+        {(tool === "line" || tool === "arrow" || tool === "circle" || tool === "pen") && <div style={{ color: "#9FB0A6", fontSize: 12, marginTop: 6 }}>Drag on the video to draw. Pick Off to scrub again.</div>}
+        {tool === "text" && <div style={{ color: "#9FB0A6", fontSize: 12, marginTop: 6 }}>Tap where the words should go, then type them.</div>}
+        {(tool === "vline" || tool === "hline") && <div style={{ color: "#9FB0A6", fontSize: 12, marginTop: 6 }}>Tap once to drop a {tool === "vline" ? "straight up-and-down" : "straight side-to-side"} guide line across the whole video.</div>}
+        {tool === "erase" && <div style={{ color: "#9FB0A6", fontSize: 12, marginTop: 6 }}>Tap a line, circle or word to remove just that one.</div>}
       </div>
 
       {((left.comments?.length || 0) + (right.comments?.length || 0) > 0 || onAddNote) && (

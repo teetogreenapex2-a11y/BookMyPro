@@ -7,6 +7,13 @@ export type ChangeEntry = { id: string; date: string; title: string; text: strin
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: "2026-12-02-draw-tools",
+    date: "Dec 2, 2026",
+    title: "More ways to draw on swing videos",
+    text: "On the Compare screen you can now add arrows and typed notes, drop a straight up-and-down or side-to-side guide line with one tap, and erase a single mark instead of clearing everything.",
+    audience: "all",
+  },
+  {
     id: "2026-11-26-discounts",
     date: "Nov 26, 2026",
     title: "Discount codes for lessons and fittings",
