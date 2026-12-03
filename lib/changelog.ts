@@ -7,6 +7,13 @@ export type ChangeEntry = { id: string; date: string; title: string; text: strin
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: "2026-12-03-barcode",
+    date: "Dec 3, 2026",
+    title: "Barcode scanning in the shop",
+    text: "In Shop, open the new Scan tab. Scan an item with your phone camera or a handheld scanner to ring up a counter sale or to add stock when a delivery arrives. The first time you scan a new barcode, pick which item it belongs to.",
+    audience: "staff",
+  },
+  {
     id: "2026-12-02-draw-tools",
     date: "Dec 2, 2026",
     title: "More ways to draw on swing videos",

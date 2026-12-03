@@ -6,6 +6,7 @@ import type { CSSProperties } from "react";
 import { Capacitor } from "@capacitor/core";
 import FakeNativeTabBar, { FAKE_TAB_BAR_HEIGHT } from "@/app/components/FakeNativeTabBar";
 import { useSandboxPreview } from "@/lib/sandboxPreview";
+import ShopScan from "./ShopScan";
 
 type Variant = { id: string; label: string; stockQuantity: number };
 type Product = {
@@ -24,7 +25,7 @@ function dollars(cents: number) {
 }
 
 export default function InstructorShopClient({ slug, basePath, apiBase }: { slug: string; basePath: string; apiBase: string }) {
-  const [tab, setTab] = useState<"products" | "orders">("products");
+  const [tab, setTab] = useState<"products" | "orders" | "scan">("products");
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
@@ -134,7 +135,7 @@ export default function InstructorShopClient({ slug, basePath, apiBase }: { slug
           </div>
           <h1 className="display" style={{ fontSize: 24, margin: "0 0 14px" }}>Manage your shop</h1>
           <div style={{ display: "flex", gap: 6 }}>
-            {(["products", "orders"] as const).map((t) => (
+            {(["products", "orders", "scan"] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
@@ -143,7 +144,7 @@ export default function InstructorShopClient({ slug, basePath, apiBase }: { slug
                   background: tab === t ? "#F6F4EE" : "transparent", color: tab === t ? "#1B3A2F" : "#D7DED9",
                 }}
               >
-                {t === "products" ? "Products" : `Orders${pendingOrders.length > 0 ? ` (${pendingOrders.length})` : ""}`}
+                {t === "scan" ? "Scan" : t === "products" ? "Products" : `Orders${pendingOrders.length > 0 ? ` (${pendingOrders.length})` : ""}`}
               </button>
             ))}
           </div>
@@ -153,6 +154,8 @@ export default function InstructorShopClient({ slug, basePath, apiBase }: { slug
       <main style={{ maxWidth: 800, margin: "0 auto", padding: `20px 20px ${(isNative || isSandboxPreview) ? 60 + FAKE_TAB_BAR_HEIGHT : 60}px`, background: "var(--chalk)", borderRadius: "16px 16px 0 0", minHeight: "60vh" }}>
         {loading ? (
           <p style={{ fontSize: 13, color: "var(--faint)" }}>Loading…</p>
+        ) : tab === "scan" ? (
+          <ShopScan apiBase={apiBase} products={products} onChanged={load} />
         ) : tab === "products" ? (
           <>
             {!formOpen ? (
