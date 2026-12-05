@@ -22,6 +22,11 @@ export default function ShopScan({ apiBase, products, onChanged }: { apiBase: st
   const [pickVariant, setPickVariant] = useState("");
   const [perScan, setPerScan] = useState("1");
   const [busy, setBusy] = useState(false);
+  const [how, setHow] = useState<"new" | "link">("new");
+  const [newName, setNewName] = useState("");
+  const [newPrice, setNewPrice] = useState("");
+  const [newCat, setNewCat] = useState("");
+  const [newStock, setNewStock] = useState("");
   const typed = useRef<HTMLInputElement>(null);
   const modeRef = useRef(mode); modeRef.current = mode;
   const perRef = useRef(perScan); perRef.current = perScan;
@@ -34,7 +39,7 @@ export default function ShopScan({ apiBase, products, onChanged }: { apiBase: st
     setNote(null);
     const res = await fetch(`${apiBase}/shop/barcode?code=${encodeURIComponent(code)}`).then((r) => r.json()).catch(() => null);
     if (!res) { setNote({ ok: false, text: "Couldn't look that up. Check your connection." }); return; }
-    if (!res.found) { setUnknown(code); setPickProduct(""); setPickVariant(""); return; }
+    if (!res.found) { setUnknown(code); setPickProduct(""); setPickVariant(""); setNewName(""); setNewPrice(""); setNewCat(""); setNewStock(""); return; }
     setUnknown(null);
     const label = res.label ? ` (${res.label})` : "";
 
@@ -73,6 +78,23 @@ export default function ShopScan({ apiBase, products, onChanged }: { apiBase: st
     setUnknown(null);
     onChanged();
     await handleCode(code);
+  }
+
+  async function addNew() {
+    if (!unknown) return;
+    setBusy(true);
+    const r = await fetch(`${apiBase}/shop/barcode`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: unknown, newProduct: { name: newName, price: newPrice, category: newCat, stock: newStock } }),
+    });
+    const d = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) { setNote({ ok: false, text: d.error || "Couldn't add the product" }); return; }
+    const code = unknown;
+    setUnknown(null);
+    onChanged();
+    if (modeRef.current === "sell") await handleCode(code);
+    else setNote({ ok: true, text: `Added ${newName.trim()}${d.stock !== null && d.stock !== undefined ? ` with ${d.stock} in stock` : ""}.` });
   }
 
   async function sell(method: "cash" | "card" | "venmo" | "free") {
@@ -124,21 +146,41 @@ export default function ShopScan({ apiBase, products, onChanged }: { apiBase: st
       {unknown && (
         <div style={{ ...box, borderColor: "#C9A24B" }}>
           <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>New barcode: {unknown}</div>
-          <div style={{ fontSize: 13, color: "#4A5147", marginBottom: 10 }}>This code isn&apos;t linked yet. Pick the item it belongs to. You only do this once per item.</div>
-          <select value={pickProduct} onChange={(e) => { setPickProduct(e.target.value); setPickVariant(""); }} style={input}>
-            <option value="">Choose a product…</option>
-            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-          {chosen && chosen.variants.length > 0 && (
-            <select value={pickVariant} onChange={(e) => setPickVariant(e.target.value)} style={input}>
-              <option value="">Choose the option…</option>
-              {chosen.variants.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
-            </select>
-          )}
-          <div style={{ display: "flex", gap: 8 }}>
-            <button disabled={busy || !pickProduct || (!!chosen && chosen.variants.length > 0 && !pickVariant)} onClick={link} style={btn("var(--fairway)", "var(--chalk)")}>Link this barcode</button>
-            <button onClick={() => setUnknown(null)} style={btn("#EFEBDD", "#4A5147")}>Cancel</button>
+          <div style={{ fontSize: 13, color: "#4A5147", marginBottom: 10 }}>This code isn&apos;t in your shop yet. Add it as a new product, or link it to one you already have. You only do this once per item.</div>
+          <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+            {([["new", "Add new product"], ["link", "Link to existing"]] as const).map(([h, label]) => (
+              <button key={h} onClick={() => setHow(h)} style={btn(how === h ? "var(--fairway)" : "#EFEBDD", how === h ? "var(--chalk)" : "#4A5147")}>{label}</button>
+            ))}
           </div>
+          {how === "new" ? (
+            <>
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Product name" style={input} />
+              <input value={newPrice} onChange={(e) => setNewPrice(e.target.value)} placeholder="Price (e.g. 29.99)" inputMode="decimal" style={input} />
+              <input value={newCat} onChange={(e) => setNewCat(e.target.value)} placeholder="Category (optional) — e.g. Balls, Apparel" style={input} />
+              <input value={newStock} onChange={(e) => setNewStock(e.target.value)} placeholder="How many do you have? (blank = don't count stock)" inputMode="numeric" style={input} />
+              <div style={{ display: "flex", gap: 8 }}>
+                <button disabled={busy || !newName.trim() || !newPrice} onClick={addNew} style={btn("var(--fairway)", "var(--chalk)")}>Add product</button>
+                <button onClick={() => setUnknown(null)} style={btn("#EFEBDD", "#4A5147")}>Cancel</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <select value={pickProduct} onChange={(e) => { setPickProduct(e.target.value); setPickVariant(""); }} style={input}>
+                <option value="">Choose a product…</option>
+                {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              {chosen && chosen.variants.length > 0 && (
+                <select value={pickVariant} onChange={(e) => setPickVariant(e.target.value)} style={input}>
+                  <option value="">Choose the option…</option>
+                  {chosen.variants.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+                </select>
+              )}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button disabled={busy || !pickProduct || (!!chosen && chosen.variants.length > 0 && !pickVariant)} onClick={link} style={btn("var(--fairway)", "var(--chalk)")}>Link this barcode</button>
+                <button onClick={() => setUnknown(null)} style={btn("#EFEBDD", "#4A5147")}>Cancel</button>
+              </div>
+            </>
+          )}
         </div>
       )}
 

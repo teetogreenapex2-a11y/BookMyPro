@@ -50,6 +50,27 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   const code = clean(body.code);
   if (!code) return NextResponse.json({ error: "No barcode" }, { status: 400 });
 
+  // Brand-new item: create the product right here, already linked to this barcode.
+  if (body.newProduct) {
+    const np = body.newProduct;
+    const name = String(np.name || "").trim().slice(0, 120);
+    const price = Number(np.price);
+    if (!name) return NextResponse.json({ error: "Give the product a name" }, { status: 400 });
+    if (!Number.isFinite(price) || price < 0) return NextResponse.json({ error: "Enter a valid price" }, { status: 400 });
+    const dupe = (await prisma.product.findFirst({ where: { businessId: r.business.id, barcode: code } }))
+      || (await prisma.productVariant.findFirst({ where: { barcode: code, product: { businessId: r.business.id } } }));
+    if (dupe) return NextResponse.json({ error: "That barcode is already linked to another item" }, { status: 409 });
+    const stockRaw = String(np.stock ?? "").trim();
+    const stock = stockRaw === "" ? null : Math.max(0, Math.min(100000, Math.trunc(Number(stockRaw)) || 0));
+    const created = await prisma.product.create({
+      data: {
+        businessId: r.business.id, name, category: String(np.category || "").trim().slice(0, 60) || null,
+        priceCents: Math.round(price * 100), stockQuantity: stock, barcode: code,
+      },
+    });
+    return NextResponse.json({ ok: true, created: true, productId: created.id, stock });
+  }
+
   const product = await prisma.product.findFirst({ where: { id: String(body.productId || ""), businessId: r.business.id }, include: { variants: true } });
   if (!product) return NextResponse.json({ error: "Choose a product" }, { status: 400 });
   const variant = body.variantId ? product.variants.find((v) => v.id === body.variantId) : null;
