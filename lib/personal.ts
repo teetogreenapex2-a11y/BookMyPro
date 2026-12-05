@@ -1,6 +1,8 @@
 import { prisma } from "./prisma";
 
 export const PERSONAL_VIDEO_CAP = 100;
+// During the no-card free week a user can keep only this many videos; subscribers get the full cap.
+export const PERSONAL_TRIAL_VIDEO_CAP = 5;
 export const PERSONAL_TRIAL_DAYS = 7;
 // Days after the free week (or a cancelled plan) ends before saved videos are deleted. Set to 0 for immediate deletion.
 export const PERSONAL_GRACE_DAYS = 3;
@@ -49,6 +51,7 @@ export async function getPersonalState(userId: string) {
   const trialActive = !!trialEndsAt && trialEndsAt.getTime() > Date.now();
   const status = user?.personalStatus || "none";
   const canUploadNow = personalCanUpload(status, comped) || trialActive;
+  const onFreeTrial = trialActive && !comped && status !== "active" && status !== "trialing";
   const lapseStart = user?.personalLapsedAt || trialEndsAt;
   const deleteOn = !canUploadNow && status !== "past_due" && lapseStart
     ? new Date(lapseStart.getTime() + PERSONAL_GRACE_DAYS * 86400000).toISOString()
@@ -63,6 +66,7 @@ export async function getPersonalState(userId: string) {
     status: user?.personalStatus || "none",
     hasCustomer: !!user?.personalStripeCustomerId,
     count,
-    cap: PERSONAL_VIDEO_CAP,
+    cap: onFreeTrial ? PERSONAL_TRIAL_VIDEO_CAP : PERSONAL_VIDEO_CAP,
+    onFreeTrial,
   };
 }

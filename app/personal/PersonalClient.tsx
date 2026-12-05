@@ -2,6 +2,7 @@
 
 import { downloadVideo } from "@/lib/downloadVideo";
 import ZoomFrame from "@/app/components/ZoomFrame";
+import VideoCompare from "@/app/components/VideoCompare";
 import { useEffect, useRef, useState } from "react";
 import { signOut } from "next-auth/react";
 import { choosePayMethod, showVenmoInstructions } from "@/lib/payChoiceClient";
@@ -25,6 +26,7 @@ const ghost: React.CSSProperties = { flex: 1, fontSize: 15, fontWeight: 700, col
 
 export default function PersonalClient() {
   const [videos, setVideos] = useState<Vid[]>([]);
+  const [cmp, setCmp] = useState<{ l: string } | null>(null);
   const [status, setStatus] = useState("none");
   const [hasCustomer, setHasCustomer] = useState(false);
   const [comped, setComped] = useState(false);
@@ -252,8 +254,8 @@ export default function PersonalClient() {
                 </div>
                 <p style={{ fontSize: 13, color: "var(--faint)", margin: "0 0 12px" }}>
                   {trialEverUsed || status === "cancelled" || status === "past_due"
-                    ? `Subscribe to keep your videos and add more. Up to ${cap} videos, slow-motion, frame-by-frame, zoom and downloads for $4.99/month. Cancel any time.`
-                    : `Start now - no card needed. Up to ${cap} videos, slow-motion, frame-by-frame, zoom and downloads. After 7 days it's $4.99/month, or your videos are deleted.`}
+                    ? `Subscribe to keep your videos and add more. Up to ${cap} videos, slow-motion, frame-by-frame, zoom, side-by-side compare with drawing tools, and downloads for $4.99/month. Cancel any time.`
+                    : `Start now - no card needed. Try up to 5 videos in your free week, with slow-motion, frame-by-frame, zoom, side-by-side compare with drawing tools, and downloads. After 7 days it's $4.99/month, or your videos are deleted.`}
                 </p>
                 {deleteOn && count > 0 && status !== "past_due" && (
                   <p style={{ fontSize: 12, fontWeight: 700, color: "#B23A3A", margin: "0 0 12px" }}>
@@ -404,6 +406,9 @@ export default function PersonalClient() {
                           ))}
                         </div>
                         <div style={{ display: "flex", gap: 16, marginTop: 8 }}>
+                          {videos.length >= 2 && (
+                            <button onClick={() => setCmp({ l: s.id })} style={{ fontSize: 12, fontWeight: 700, color: "var(--fairway)", background: "none", border: "none", padding: "6px 0", cursor: "pointer" }}>Compare &amp; draw</button>
+                          )}
                           <button onClick={() => downloadVideo(s.videoUrl, `${s.title || "swing-video"}.mp4`)} style={{ fontSize: 12, fontWeight: 700, color: "var(--fairway)", background: "none", border: "none", padding: "6px 0", cursor: "pointer" }}>Download</button>
                           <button onClick={() => { setSendFor(sendFor === s.id ? null : s.id); setPros(null); setSendMsg(null); }} style={{ fontSize: 12, fontWeight: 700, color: "var(--fairway)", background: "none", border: "none", padding: "6px 0", cursor: "pointer" }}>Send to a pro</button>
                           <button onClick={() => remove(s.id)} style={{ fontSize: 12, fontWeight: 700, color: "#B23A3A", background: "none", border: "none", padding: "6px 0", cursor: "pointer" }}>Delete</button>
@@ -483,6 +488,19 @@ export default function PersonalClient() {
           </>
         )}
       </main>
+      {cmp && (
+        <VideoCompare
+          initialId={cmp.l}
+          clips={videos.map((v) => ({
+            id: v.id,
+            url: v.videoUrl,
+            label: `${v.title || "Swing"} · ${new Date(v.createdAt).toLocaleDateString()}`,
+            date: v.createdAt,
+            club: v.club || null,
+          }))}
+          onClose={() => setCmp(null)}
+        />
+      )}
     </div>
   );
 }

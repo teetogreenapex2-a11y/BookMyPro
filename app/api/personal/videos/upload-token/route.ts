@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
         const userId = (session.user as any).id as string;
         const state = await getPersonalState(userId);
         if (!state.canUpload) throw new Error("Your free week is over - subscribe to keep uploading.");
-        if (state.count >= PERSONAL_VIDEO_CAP) throw new Error(`You've reached ${PERSONAL_VIDEO_CAP} videos. Delete one to add another.`);
+        if (state.count >= state.cap) throw new Error(state.onFreeTrial ? `Your free week includes ${state.cap} videos. Subscribe to add more, or delete one.` : `You've reached ${state.cap} videos. Delete one to add another.`);
         const meta = clientPayload ? JSON.parse(clientPayload) : {};
         return {
           allowedContentTypes: ["video/mp4", "video/quicktime", "video/webm", "video/x-m4v"],
