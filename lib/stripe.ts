@@ -145,6 +145,7 @@ export async function createPlatformCheckoutSession(
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     line_items: items,
+    allow_promotion_codes: true, // lets PGA/LPGA members enter a code you create in Stripe
     // Reuses the same Stripe customer across attempts if one already
     // exists for this business (e.g. a retry after a cancelled
     // checkout), rather than creating a fresh, duplicate customer
