@@ -22,11 +22,16 @@ export async function GET(req: NextRequest, { params }: { params: { slug: string
     orderBy: { lastSeenAt: "desc" },
     take: 200,
   });
+  const vids = Array.from(new Set(rows.map((r) => r.visitorId).filter(Boolean)));
+  const vrows = vids.length
+    ? await prisma.siteVisitor.findMany({ where: { businessId: business.id, visitorId: { in: vids } } })
+    : [];
+  const vmap = new Map(vrows.map((v) => [v.visitorId, v]));
   return NextResponse.json({
     now: new Date().toISOString(),
     visits: rows.map((r) => ({
       id: r.id, sessionId: r.sessionId, userId: r.userId, visitorName: r.visitorName, visitorEmail: r.visitorEmail, source: r.source, city: r.city, region: r.region, country: r.country,
-      referrer: r.referrer, pages: r.pages, startedAt: r.startedAt, lastSeenAt: r.lastSeenAt,
+      referrer: r.referrer, device: r.device, visitorNumber: vmap.get(r.visitorId)?.number ?? 0, visitCount: vmap.get(r.visitorId)?.visitCount ?? 0, pages: r.pages, startedAt: r.startedAt, lastSeenAt: r.lastSeenAt,
     })),
   });
 }

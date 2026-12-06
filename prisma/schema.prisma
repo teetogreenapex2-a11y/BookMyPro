@@ -1170,12 +1170,29 @@ model SiteVisit {
   userId       String   @default("")
   visitorName  String   @default("")
   visitorEmail String   @default("")
+  device     String   @default("") // phone | tablet | desktop
+  visitorId  String   @default("") // the browser's lasting id, so return visits can be recognised
   pages      Json     @default("[]")
   startedAt  DateTime @default(now())
   lastSeenAt DateTime @default(now())
 
   @@unique([businessId, sessionId])
   @@index([businessId, lastSeenAt])
+}
+
+// One row per browser that has visited: a running number (Visitor #1, #2 ...)
+// and how many separate visits it has made, so return visitors stand out.
+model SiteVisitor {
+  id          String   @id @default(cuid())
+  businessId  String
+  visitorId   String
+  number      Int
+  visitCount  Int      @default(1)
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@unique([businessId, visitorId])
+  @@unique([businessId, number])
 }
 
 // Website live chat: visitors on teetogreenapex.com message the owner, who

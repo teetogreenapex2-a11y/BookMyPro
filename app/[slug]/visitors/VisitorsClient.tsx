@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type VPage = { path: string; at: string; lastAt: string };
 type Visit = {
   id: string; sessionId: string; userId: string; visitorName: string; visitorEmail: string; source: string; city: string; region: string; country: string; referrer: string;
+  device?: string; visitorNumber?: number; visitCount?: number;
   pages: VPage[]; startedAt: string; lastSeenAt: string;
 };
 type ChatRow = {
@@ -222,6 +223,12 @@ export default function VisitorsClient({ basePath, apiBase }: { basePath: string
         </select>
       </div>
 
+      {visits.length > 0 && (
+        <p style={{ fontSize: 12.5, color: "#4A5147", margin: "-6px 0 12px" }}>
+          {visits.filter((v) => v.device === "phone").length} phones &middot; {visits.filter((v) => v.device === "tablet").length} tablets &middot; {visits.filter((v) => v.device === "desktop").length} desktops
+        </p>
+      )}
+
       {chats.length > 0 && (
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>Messages{unread > 0 ? ` · ${unread} waiting` : ""}</div>
@@ -277,6 +284,23 @@ export default function VisitorsClient({ basePath, apiBase }: { basePath: string
                     {v.visitorEmail ? <span style={{ color: "#4A5147" }}> {v.visitorEmail}</span> : null}
                   </div>
                 )}
+                {(v.visitorNumber || v.device) ? (
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                    {v.visitorNumber ? (
+                      <span style={{
+                        padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12,
+                        background: (v.visitCount || 0) > 1 ? "#E3F2E7" : "#EEF0EC", color: (v.visitCount || 0) > 1 ? "#1E6B3A" : "#4A5147",
+                      }}>
+                        Visitor #{v.visitorNumber}{(v.visitCount || 0) > 1 ? ` \u00b7 Returning (${v.visitCount} visits)` : " \u00b7 New"}
+                      </span>
+                    ) : null}
+                    {v.device ? (
+                      <span style={{ padding: "2px 8px", borderRadius: 999, fontWeight: 700, fontSize: 12, background: "#EEF0EC", color: "#4A5147" }}>
+                        {v.device === "phone" ? "Phone" : v.device === "tablet" ? "Tablet" : "Desktop"}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div style={{ fontSize: 13, color: "#4A5147", marginTop: 4 }}>
                   {where}{" · "}{v.pages.length} {v.pages.length === 1 ? "page" : "pages"} · {dur(total)} on site
                   {from ? ` · from ${from}` : ""}{v.source === "bookmypro" ? " · booking pages" : ""}

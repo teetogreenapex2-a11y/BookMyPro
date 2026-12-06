@@ -22,6 +22,37 @@ const DATA_CENTER_CITIES = new Set(["boardman", "the dalles", "ashburn", "counci
 const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|headless|lighthouse|pagespeed|vercel|monitor|curl|wget|python|node-fetch/i;
 const MAX_PAGES = 40;
 
+function deviceType(ua: string): string {
+  if (/ipad|tablet|playbook|silk/i.test(ua) || (/android/i.test(ua) && !/mobile/i.test(ua))) return "tablet";
+  if (/mobi|iphone|ipod|android/i.test(ua)) return "phone";
+  return "desktop";
+}
+
+function ordinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+// Gives each browser a lasting number (Visitor #1, #2 ...) and counts its visits.
+async function touchVisitor(businessId: string, visitorId: string): Promise<{ number: number; count: number } | null> {
+  for (let i = 0; i < 4; i++) {
+    try {
+      const found = await prisma.siteVisitor.findUnique({ where: { businessId_visitorId: { businessId, visitorId } } });
+      if (found) {
+        const u = await prisma.siteVisitor.update({
+          where: { id: found.id },
+          data: { visitCount: { increment: 1 }, lastSeenAt: new Date() },
+        });
+        return { number: u.number, count: u.visitCount };
+      }
+      const top = await prisma.siteVisitor.aggregate({ where: { businessId }, _max: { number: true } });
+      const c = await prisma.siteVisitor.create({ data: { businessId, visitorId, number: (top._max.number || 0) + 1 } });
+      return { number: c.number, count: c.visitCount };
+    } catch {}
+  }
+  return null;
+}
+
 type VisitPage = { path: string; at: string; lastAt: string };
 
 const clean = (v: string | null) => {
@@ -44,12 +75,14 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
     let page = "/";
     let ref = "";
     let sid = "";
+    let vid = "";
     let source = "website";
     try {
       const body = JSON.parse(await req.text());
       page = String(body?.page || "/").slice(0, 80);
       ref = String(body?.ref || "").slice(0, 120);
       sid = String(body?.sid || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40);
+      vid = String(body?.vid || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40);
       if (body?.source === "bookmypro") source = "bookmypro";
     } catch {}
 
@@ -72,6 +105,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
 
     const now = new Date();
     let isNew = true;
+    let visitor = null as { number: number; count: number } | null;
 
     if (sid) {
       const existing = await prisma.siteVisit.findUnique({
@@ -91,10 +125,12 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
         await prisma.siteVisit.create({
           data: {
             businessId: business.id, sessionId: sid, source, city, region, country, referrer: ref,
+            device: deviceType(req.headers.get("user-agent") || ""), visitorId: vid,
             userId: who.userId, visitorName: who.name, visitorEmail: who.email,
             pages: [{ path: page, at: now.toISOString(), lastAt: now.toISOString() }] as any,
           },
-        }).catch(() => { isNew = false; }); // two first pings raced - the other one alerts
+        }).then(async () => { if (vid) visitor = await touchVisitor(business.id, vid); })
+          .catch(() => { isNew = false; }); // two first pings raced - the other one alerts
       }
     }
 
@@ -107,7 +143,12 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
 
     if (!isNew) return ok();
 
-    const where = [city, region || country].filter(Boolean).join(", ") || "somewhere";
+    const dev = deviceType(req.headers.get("user-agent") || "");
+    const place = [city, region || country].filter(Boolean).join(", ") || "somewhere";
+    const label = visitor
+      ? (visitor.count > 1 ? `Returning visitor #${visitor.number} (${ordinal(visitor.count)} visit) \u00b7 ` : `New visitor #${visitor.number} \u00b7 `)
+      : "";
+    const where = `${label}${place} \u00b7 ${dev}`;
     let from = "";
     try { if (ref) from = ` · from ${new URL(ref).hostname.replace(/^www\./, "")}`; } catch {}
 
