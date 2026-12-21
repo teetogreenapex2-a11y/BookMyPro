@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Capacitor } from "@capacitor/core";
+import LiveDraw, { type PhaseResult } from "./LiveDraw";
 
 type Tier = { label: string; count: number; prize: string; rest?: boolean };
 type Board = { title: string; spaceCount: number; maxPerPerson: number; status: string; drawnAt: string | null; giftCardCents: number; priceCents: number; pledgeMode?: boolean; giftCardsIssuedAt: string | null; tiers: Tier[] };
@@ -35,6 +36,7 @@ export default function RaffleClient({ apiBase, businessName, isOwner, boardKey 
   const [adminBusy, setAdminBusy] = useState(false);
   const [adminMsg, setAdminMsg] = useState<string | null>(null);
   const [emailCodes, setEmailCodes] = useState(true);
+  const [liveOpen, setLiveOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -126,6 +128,25 @@ export default function RaffleClient({ apiBase, businessName, isOwner, boardKey 
     if (action === "giftcards") setAdminMsg(`Created ${d.created} gift cards${d.emailed ? `, emailed ${d.emailed}` : ""}.`);
     load();
   }
+
+  // One step of the live draw: asks the server for the next prize tier.
+  async function drawPhase(): Promise<{ ok: boolean; error?: string; result?: PhaseResult }> {
+    try {
+      const res = await fetch(`${apiBase}/raffle/admin`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "drawphase", key: boardKey }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: d.error || "Something went wrong." };
+      await load();
+      return { ok: true, result: d as PhaseResult };
+    } catch {
+      return { ok: false, error: "Couldn't reach the server. Check your connection and tap to try again." };
+    }
+  }
+  const liveStarted = spaces.some((s) => s.winnerTier != null);
+  const canDraw = !!board && !drawn && !cancelled && taken >= board.spaceCount && pledgedCount === 0;
 
   const input = { width: "100%", border: "1px solid var(--border)", borderRadius: 8, padding: "11px 12px", fontSize: 15, marginBottom: 10, fontFamily: "inherit", boxSizing: "border-box" } as const;
   const restIndex = board ? board.tiers.findIndex((t) => t.rest) : -1;
@@ -235,12 +256,21 @@ export default function RaffleClient({ apiBase, businessName, isOwner, boardKey 
             <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Owner controls</div>
             <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px" }}>Only you see this. Customers can claim spaces but can't draw, release or reset.</p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+              {canDraw && (
+                <button
+                  disabled={adminBusy}
+                  onClick={() => setLiveOpen(true)}
+                  style={{ background: "var(--gold)", color: "#2A2107", border: "none", borderRadius: 8, padding: "10px 14px", fontSize: 13, fontWeight: 700 }}
+                >
+                  {liveStarted ? "Continue live draw" : "Start live draw (prize by prize)"}
+                </button>
+              )}
               <button
-                disabled={adminBusy || drawn || taken < board.spaceCount || pledgedCount > 0}
+                disabled={adminBusy || drawn || taken < board.spaceCount || pledgedCount > 0 || liveStarted}
                 onClick={() => { if (window.confirm("Draw the winners now? This can't be undone.")) admin("draw"); }}
-                style={{ background: "var(--fairway)", color: "var(--chalk)", border: "none", borderRadius: 8, padding: "10px 14px", fontSize: 13, fontWeight: 700, opacity: adminBusy || drawn || taken < board.spaceCount || pledgedCount > 0 ? 0.45 : 1 }}
+                style={{ background: "var(--fairway)", color: "var(--chalk)", border: "none", borderRadius: 8, padding: "10px 14px", fontSize: 13, fontWeight: 700, opacity: adminBusy || drawn || taken < board.spaceCount || pledgedCount > 0 || liveStarted ? 0.45 : 1 }}
               >
-                {drawn ? "Winners drawn" : cancelled ? "Raffle cancelled" : pledgedCount > 0 ? "Draw unlocks after the cards are charged" : taken < board.spaceCount ? `Draw unlocks when full (${board.spaceCount - taken} to go)` : "Draw winners"}
+                {drawn ? "Winners drawn" : cancelled ? "Raffle cancelled" : pledgedCount > 0 ? "Draw unlocks after the cards are charged" : taken < board.spaceCount ? `Draw unlocks when full (${board.spaceCount - taken} to go)` : "Draw all at once"}
               </button>
               {drawn && !board.giftCardsIssuedAt && restIndex !== -1 && (
                 <>
@@ -319,6 +349,10 @@ export default function RaffleClient({ apiBase, businessName, isOwner, boardKey 
           </div>
         )}
       </main>
+
+      {liveOpen && owner && board && (
+        <LiveDraw title={board.title} tiers={board.tiers} spaces={spaces} drawPhase={drawPhase} onClose={() => { setLiveOpen(false); load(); }} />
+      )}
 
       {picked.length > 0 && !formOpen && board && (
         <div style={{ position: "fixed", left: 12, right: 12, bottom: `calc(${native ? 100 : 12}px + env(safe-area-inset-bottom, 0px))`, zIndex: 10000, background: "var(--fairway)", color: "var(--chalk)", borderRadius: 14, padding: "12px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, boxShadow: "0 6px 24px rgba(0,0,0,0.25)", maxWidth: 520, margin: "0 auto" }}>

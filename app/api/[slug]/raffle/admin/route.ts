@@ -4,14 +4,15 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getBusinessBySlug, requireMembership } from "@/lib/tenant";
-import { getOrCreateBoard, RaffleTier } from "@/lib/raffle";
+import { getOrCreateBoard, publicName, RaffleTier } from "@/lib/raffle";
+import { nextPhase, shuffle } from "@/lib/raffleDraw";
 import { generateGiftCardCode } from "@/lib/giftCards";
 import { sendGiftCardEmail } from "@/lib/email";
 import { chargeBoard, cancelPledges } from "@/lib/rafflePledge";
 
 export const maxDuration = 60;
 
-// POST /api/{slug}/raffle/admin  { action: "draw" | "release" | "giftcards" | "reset" | "confirmvenmo" | "releasevenmo" | "chargeall" | "cancelpledges", number?, groupId?, sendEmail? }
+// POST /api/{slug}/raffle/admin  { action: "draw" | "drawphase" | "release" | "giftcards" | "reset" | "confirmvenmo" | "releasevenmo" | "chargeall" | "cancelpledges", number?, groupId?, sendEmail? }
 // Owner only. Customers can claim spaces but can never draw, release or reset.
 export async function POST(req: NextRequest, { params }: { params: { slug: string } }) {
   const session = await getServerSession(authOptions);
@@ -27,6 +28,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
 
   if (body.action === "release") {
     if (board.status !== "open" && board.status !== "cancelled") return NextResponse.json({ error: "Already drawn" }, { status: 400 });
+    if (await prisma.raffleSpace.count({ where: { boardId: board.id, winnerTier: { not: null } } }) > 0) return NextResponse.json({ error: "The live draw has started. Finish it, or Reset to start over." }, { status: 400 });
     await prisma.raffleSpace.deleteMany({ where: { boardId: board.id, number: Number(body.number) } });
     return NextResponse.json({ ok: true });
   }
@@ -34,6 +36,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   // Cancel the raffle: stamps it CANCELLED and stops new claims. Spaces stay until released.
   if (body.action === "cancelraffle") {
     if (board.status === "drawn") return NextResponse.json({ error: "Already drawn" }, { status: 400 });
+    if (await prisma.raffleSpace.count({ where: { boardId: board.id, winnerTier: { not: null } } }) > 0) return NextResponse.json({ error: "The live draw has started. Finish it, or Reset to start over." }, { status: 400 });
     await prisma.raffleBoard.update({ where: { id: board.id }, data: { status: "cancelled" } });
     return NextResponse.json({ ok: true });
   }
@@ -94,12 +97,9 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
     if (spaces.length < board.spaceCount) {
       return NextResponse.json({ error: `The board must be full to draw. ${spaces.length} of ${board.spaceCount} claimed and paid.` }, { status: 400 });
     }
+    if (spaces.some((s) => s.winnerTier != null)) return NextResponse.json({ error: "A live draw is already under way. Continue it from Live draw." }, { status: 400 });
     // Fisher-Yates with a cryptographic random source.
-    const order = spaces.map((s) => s.id);
-    for (let i = order.length - 1; i > 0; i--) {
-      const j = randomInt(i + 1);
-      [order[i], order[j]] = [order[j], order[i]];
-    }
+    const order = shuffle(spaces.map((s) => s.id), randomInt);
     const restIndex = tiers.findIndex((t) => t.rest);
     let idx = 0;
     const ops: any[] = [];
@@ -116,6 +116,35 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
     ops.push(prisma.raffleBoard.update({ where: { id: board.id }, data: { status: "drawn", drawnAt: new Date() } }));
     await prisma.$transaction(ops);
     return NextResponse.json({ ok: true });
+  }
+
+  // Live draw, one prize tier at a time: lowest prize first, Grand Prize last.
+  // Each call draws the next tier from the spaces that haven't won yet. The
+  // final call also gives every remaining space the "everyone else" tier and
+  // marks the raffle drawn, exactly like the one-click draw does.
+  if (body.action === "drawphase") {
+    if (board.status !== "open") return NextResponse.json({ error: "Already drawn" }, { status: 400 });
+    const spaces = await prisma.raffleSpace.findMany({ where: { boardId: board.id, pending: false, pledged: false } });
+    if (spaces.length < board.spaceCount) {
+      return NextResponse.json({ error: `The board must be full to draw. ${spaces.length} of ${board.spaceCount} claimed and paid.` }, { status: 400 });
+    }
+    const phase = nextPhase(tiers, spaces.map((s) => s.winnerTier));
+    if (!phase) return NextResponse.json({ error: "Every prize has already been drawn." }, { status: 400 });
+    const pool = shuffle(spaces.filter((s) => s.winnerTier == null), randomInt);
+    if (pool.length < phase.need) return NextResponse.json({ error: "Not enough spaces left for this prize." }, { status: 400 });
+    const picks = pool.slice(0, phase.need);
+    const ops: any[] = picks.map((sp) => prisma.raffleSpace.update({ where: { id: sp.id }, data: { winnerTier: phase.tierIndex } }));
+    if (phase.last) {
+      const restIndex = tiers.findIndex((t) => t.rest);
+      if (restIndex !== -1) for (const sp of pool.slice(phase.need)) ops.push(prisma.raffleSpace.update({ where: { id: sp.id }, data: { winnerTier: restIndex } }));
+      ops.push(prisma.raffleBoard.update({ where: { id: board.id }, data: { status: "drawn", drawnAt: new Date() } }));
+    }
+    await prisma.$transaction(ops);
+    const t = tiers[phase.tierIndex];
+    return NextResponse.json({
+      ok: true, tierIndex: phase.tierIndex, label: t.label, prize: t.prize, last: phase.last,
+      winners: picks.map((sp) => ({ number: sp.number, name: publicName(sp.name) })).sort((a, b) => a.number - b.number),
+    });
   }
 
   if (body.action === "giftcards") {
