@@ -398,6 +398,9 @@ export default function InstructorVideosClient({ slug, basePath, apiBase, viewer
   const [tracing, setTracing] = useState(false);
   const [tracePoints, setTracePoints] = useState<PathPoint[]>([]);
   const [savingTrace, setSavingTrace] = useState(false);
+  // Session-only: hide a saved path to see the clean video without deleting the path.
+  const [hiddenPaths, setHiddenPaths] = useState<Record<string, boolean>>({});
+  const pathHidden = !!(selected && hiddenPaths[selected.id]);
   useEffect(() => {
     setTracing(false);
     setTracePoints(Array.isArray(selected?.clubPath) ? selected!.clubPath! : []);
@@ -895,7 +898,7 @@ export default function InstructorVideosClient({ slug, basePath, apiBase, viewer
                     ref={selectedPoseOverlayCanvasRef}
                     style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", pointerEvents: "none" }}
                   />
-                  <ClubPathLayer points={tracePoints} editing={tracing} onAdd={(p) => setTracePoints((pts) => [...pts, p])} />
+                  <ClubPathLayer points={pathHidden && !tracing ? [] : tracePoints} editing={tracing} onAdd={(p) => setTracePoints((pts) => [...pts, p])} />
                 </div>
                 </ZoomFrame>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
@@ -905,6 +908,23 @@ export default function InstructorVideosClient({ slug, basePath, apiBase, viewer
                   >
                     Compare side-by-side
                   </button>
+                  {!tracing && selected?.clubPath && selected.clubPath.length > 0 && (
+                    <>
+                      <button
+                        onClick={() => setHiddenPaths((h) => ({ ...h, [selected.id]: !h[selected.id] }))}
+                        style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--fairway)", borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                      >
+                        {pathHidden ? "Show club path" : "Hide club path"}
+                      </button>
+                      <button
+                        onClick={() => { if (window.confirm("Remove the saved club path from this video? This can't be undone.")) { setHiddenPaths((h) => ({ ...h, [selected.id]: false })); saveClubPath([]); } }}
+                        disabled={savingTrace}
+                        style={{ background: "var(--card)", border: "1px solid var(--border)", color: "#B23A3A", borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                      >
+                        {savingTrace ? "Removing..." : "Remove club path"}
+                      </button>
+                    </>
+                  )}
                   {!tracing ? (
                     <button
                       onClick={() => setTracing(true)}
