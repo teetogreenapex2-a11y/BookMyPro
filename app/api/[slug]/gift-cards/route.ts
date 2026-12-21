@@ -60,6 +60,19 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
 
   const userId = buyer.id;
   const { amountCents, recipientName, recipientEmail, message } = body;
+  // Optional "send on" date (YYYY-MM-DD). Only meaningful with a recipient email.
+  // Anything today or earlier, or not a real date, just means "send now".
+  let sendOn = "";
+  if (recipientEmail?.trim() && typeof body?.sendOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.sendOn)) {
+    const when = new Date(`${body.sendOn}T13:00:00Z`); // about 8-9am Eastern
+    const now = Date.now();
+    if (!Number.isNaN(when.getTime()) && when.getTime() > now) {
+      if (when.getTime() > now + 366 * 86400000) {
+        return NextResponse.json({ error: "Pick a send date within the next year." }, { status: 400 });
+      }
+      sendOn = body.sendOn;
+    }
+  }
   const amount = Math.round(Number(amountCents));
 
   if (!Number.isFinite(amount) || amount < MIN_GIFT_CARD_CENTS || amount > MAX_GIFT_CARD_CENTS) {
@@ -89,6 +102,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
         recipientName: recipientName?.trim() || "",
         recipientEmail: recipientEmail?.trim() || "",
         message: message?.trim().slice(0, 500) || "",
+        sendOn,
       },
       success_url: getBusinessAbsoluteUrl(req, business.slug, "/gift-cards?purchase=success"),
       cancel_url: getBusinessAbsoluteUrl(req, business.slug, "/gift-cards?purchase=cancelled"),

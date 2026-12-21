@@ -625,19 +625,37 @@ export async function processStripeEvent(event: Stripe.Event): Promise<NextRespo
           recipientName: meta.recipientName || null,
           recipientEmail: meta.recipientEmail || null,
           message: meta.message || null,
+          sendOn: meta.sendOn && meta.recipientEmail && new Date(`${meta.sendOn}T13:00:00Z`).getTime() > Date.now() ? new Date(`${meta.sendOn}T13:00:00Z`) : null,
           stripeSessionId: session.id,
         },
       });
-      const deliverTo = meta.recipientEmail || session.customer_email;
-      if (deliverTo) {
-        const { sendGiftCardEmail } = await import("@/lib/email");
-        await sendGiftCardEmail(deliverTo, {
-          businessName: business.name,
-          code: giftCard.code,
-          amountCents,
-          recipientName: meta.recipientName || null,
-          message: meta.message || null,
-        }).catch((err) => console.error("Gift card email failed:", err));
+      if (giftCard.sendOn && meta.recipientEmail) {
+        // Scheduled: the hourly cron emails the recipient on the chosen day.
+        // The buyer gets a short note now so they know it's set.
+        const buyerEmail = session.customer_email || session.customer_details?.email;
+        if (buyerEmail) {
+          const { sendGiftCardScheduledEmail } = await import("@/lib/email");
+          await sendGiftCardScheduledEmail(buyerEmail, {
+            businessName: business.name,
+            amountCents,
+            recipientName: meta.recipientName || null,
+            recipientEmail: meta.recipientEmail,
+            sendOn: meta.sendOn,
+          }).catch((err) => console.error("Gift card scheduled email failed:", err));
+        }
+      } else {
+        const deliverTo = meta.recipientEmail || session.customer_email;
+        if (deliverTo) {
+          const { sendGiftCardEmail } = await import("@/lib/email");
+          await sendGiftCardEmail(deliverTo, {
+            businessName: business.name,
+            code: giftCard.code,
+            amountCents,
+            recipientName: meta.recipientName || null,
+            message: meta.message || null,
+          }).then(() => prisma.giftCard.update({ where: { id: giftCard.id }, data: { deliveredAt: new Date() } }))
+            .catch((err) => console.error("Gift card email failed:", err));
+        }
       }
     }
   }

@@ -215,7 +215,23 @@ export async function sendGiftCardEmail(to: string, details: { businessName: str
   await sendEmail(to, subject, html);
 }
 
-// Sent to the platform admin (you) the day a business's 30-day trial
+// Sent to the buyer when they schedule a gift card for a later date.
+export async function sendGiftCardScheduledEmail(to: string, details: { businessName: string; amountCents: number; recipientName: string | null; recipientEmail: string; sendOn: string }) {
+  const dollars = (details.amountCents / 100).toFixed(2);
+  const [y, m, d] = details.sendOn.split("-").map(Number);
+  const pretty = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const html = `
+    <div style="font-family: sans-serif; max-width: 480px;">
+      <h2 style="margin-bottom: 4px;">Your gift card is scheduled</h2>
+      <p style="color: #5C6459; margin-top: 0;">${details.businessName}</p>
+      <p>We'll email the $${dollars} gift card to <strong>${details.recipientName || details.recipientEmail}</strong> (${details.recipientEmail}) on <strong>${pretty}</strong>.</p>
+      <p style="color: #5C6459; font-size: 13px;">You can see the card in your Gift Cards section any time.</p>
+    </div>
+  `;
+  await sendEmail(to, `Gift card scheduled for ${pretty}`, html);
+}
+
+
 // genuinely runs out - nothing happens to the business automatically,
 // this is just the real, human decision point: review it and either
 // give it more time or delete it entirely.

@@ -795,6 +795,8 @@ model GiftCard {
   recipientName       String?
   recipientEmail      String?
   message             String?
+  sendOn              DateTime? // when to email the recipient; null = sent right away
+  deliveredAt         DateTime? // set once the recipient email has gone out
   stripeSessionId     String?
   status              String   @default("active") // active | depleted | expired
   createdAt           DateTime @default(now())

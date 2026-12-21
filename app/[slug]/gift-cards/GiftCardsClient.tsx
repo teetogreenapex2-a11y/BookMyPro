@@ -59,6 +59,9 @@ export default function GiftCardsClient({ slug, basePath, apiBase, businessName,
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
   const [message, setMessage] = useState("");
+  const [sendOn, setSendOn] = useState("");
+  const todayStr = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const maxStr = new Date(Date.now() + 365 * 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const [purchasing, setPurchasing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ownCards, setOwnCards] = useState<OwnGiftCard[]>([]);
@@ -82,7 +85,7 @@ export default function GiftCardsClient({ slug, basePath, apiBase, businessName,
     const res = await fetch(`${apiBase}/gift-cards`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amountCents, buyerName, buyerEmail, recipientName, recipientEmail, message, paymentMethod: payMethod }),
+      body: JSON.stringify({ amountCents, buyerName, buyerEmail, recipientName, recipientEmail, message, sendOn: recipientEmail.trim() ? sendOn : "", paymentMethod: payMethod }),
     });
     const data = await res.json();
     setPurchasing(false);
@@ -156,6 +159,13 @@ export default function GiftCardsClient({ slug, basePath, apiBase, businessName,
             style={{ width: "100%", border: "1px solid var(--border)", borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 8 }} />
           <input value={recipientEmail} onChange={(e) => setRecipientEmail(e.target.value)} placeholder="Recipient email (optional — sends the code straight to them)"
             style={{ width: "100%", border: "1px solid var(--border)", borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 8 }} />
+          {recipientEmail.trim() && (
+            <div style={{ marginBottom: 8 }}>
+              <label htmlFor="gc-send-on" style={{ display: "block", fontSize: 12, marginBottom: 4 }}>When should we email it? (leave blank to send right after you pay)</label>
+              <input id="gc-send-on" type="date" value={sendOn} min={todayStr} max={maxStr} onChange={(e) => setSendOn(e.target.value)}
+                style={{ width: "100%", border: "1px solid var(--border)", borderRadius: 8, padding: "9px 12px", fontSize: 13 }} />
+            </div>
+          )}
           <textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder="A message (optional)" rows={2}
             style={{ width: "100%", border: "1px solid var(--border)", borderRadius: 8, padding: "9px 12px", fontSize: 13, marginBottom: 14, resize: "vertical" }} />
 
