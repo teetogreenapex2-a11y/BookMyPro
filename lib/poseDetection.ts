@@ -506,7 +506,19 @@ function drawAnatomicalBones(
         const tl = perp(a); // sideways across the torso - independent of the head's own tilt
         const noseOff = ((nose.x - S.x) * tl.x + (nose.y - S.y) * tl.y) / (r * 1.1);
         const fromNose = clamp(noseOff * ((tl.x * lx0.x + tl.y * lx0.y) >= 0 ? 1 : -1), -1, 1);
-        const tx = Math.abs(fromNose) >= Math.abs(fromShoulders) ? fromNose : fromShoulders;
+        let tx = Math.abs(fromNose) >= Math.abs(fromShoulders) ? fromNose : fromShoulders;
+        // Finish: a right-handed golfer's hands wrap up beside the lead (left) shoulder and the head
+        // turns to look down the target line, the same way the hands went. The nose reading is
+        // unreliable there (cap, head turned away from the camera), so follow the hands instead.
+        // At the top of the backswing the hands are over the right shoulder, so this never triggers.
+        if (ok(4) && ok(5) && ok(0) && ok(1)) {
+          const wm = { x: (P[4].x + P[5].x) / 2, y: (P[4].y + P[5].y) / 2 };
+          const sw = Math.max(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y), u * 0.5);
+          const above = P[4].y < S.y && P[5].y < S.y;
+          const dL = Math.hypot(wm.x - P[0].x, wm.y - P[0].y), dR = Math.hypot(wm.x - P[1].x, wm.y - P[1].y);
+          const side = ((wm.x - S.x) * lx0.x + (wm.y - S.y) * lx0.y) / sw;
+          if (above && dL < dR && Math.abs(side) > 0.35) tx = clamp(Math.sign(side) * 0.85, -1, 1);
+        }
         const facing = noseDepth < u * 0.08 || Math.abs(tx) > 0.45;
         const eyeSpread = Math.sqrt(Math.max(0, 1 - tx * tx));
         // The nose is at the front of the face, so the skull sits back behind it - and the
