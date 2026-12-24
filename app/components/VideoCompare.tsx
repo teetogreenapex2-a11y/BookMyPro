@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
+import { getImagePoseLandmarker } from "@/lib/poseDetection";
+import { findSwingPositions, P_ALL, P_MAIN, P_MORE, P_NAMES, type PKey, type PositionTimes } from "@/lib/swingPositions";
 
 export type CompareNote = { t: number; text: string };
 export type CompareClip = {
@@ -257,6 +259,67 @@ function readImpact(id: string, fallback?: number | null): number | null {
   } catch {}
   return fallback != null && isFinite(fallback) ? fallback : null;
 }
+function readPositions(id: string): PositionTimes {
+  try {
+    const raw = window.localStorage.getItem(`bmp_pos_${id}`);
+    if (raw) {
+      const o = JSON.parse(raw);
+      const out: PositionTimes = {};
+      for (const k of P_ALL) if (typeof o?.[k] === "number" && isFinite(o[k])) out[k] = o[k];
+      return out;
+    }
+  } catch {}
+  return {};
+}
+function savePositions(id: string, pos: PositionTimes) {
+  try { window.localStorage.setItem(`bmp_pos_${id}`, JSON.stringify(pos)); } catch {}
+}
+
+// Plays through a clip off-screen, follows the hands with the pose model, and returns P1/P4/P7/P10 (seconds).
+async function scanSwing(url: string, onProgress: (f: number) => void): Promise<PositionTimes | null> {
+  const lm: any = await getImagePoseLandmarker();
+  const v = document.createElement("video");
+  v.crossOrigin = "anonymous"; v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+  v.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none";
+  document.body.appendChild(v);
+  try {
+    await new Promise<void>((res, rej) => { v.onloadedmetadata = () => res(); v.onerror = () => rej(new Error("video")); setTimeout(() => rej(new Error("timeout")), 20000); });
+    const d = v.duration;
+    if (!isFinite(d) || d <= 0 || !v.videoWidth) return null;
+    const scale = Math.min(1, 384 / Math.max(v.videoWidth, v.videoHeight));
+    const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return null;
+    const steps = Math.min(240, Math.max(24, Math.round(d * 12)));
+    const times: number[] = [], hy: (number | null)[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = (d * i) / steps;
+      await seekTo(v, Math.min(t, d - 0.01));
+      ctx.drawImage(v, 0, 0, w, h);
+      let val: number | null = null;
+      try {
+        const res = lm.detect(cv);
+        const p = res?.landmarks?.[0];
+        if (p) {
+          const ok = (k: number) => (p[k].visibility ?? 1) >= 0.3;
+          const wr = [15, 16].filter(ok);
+          if (wr.length && ok(11) && ok(12) && ok(23) && ok(24)) {
+            const sy = ((p[11].y + p[12].y) / 2) * h, hpy = ((p[23].y + p[24].y) / 2) * h;
+            const sx = ((p[11].x + p[12].x) / 2) * w, hpx = ((p[23].x + p[24].x) / 2) * w;
+            const torso = Math.hypot(sx - hpx, sy - hpy);
+            if (torso > 8) val = (wr.reduce((a, k) => a + p[k].y, 0) / wr.length * h) / torso;
+          }
+        }
+      } catch {}
+      times.push(t); hy.push(val);
+      if (i % 4 === 0) onProgress(i / steps);
+    }
+    return findSwingPositions(times, hy);
+  } finally {
+    v.removeAttribute("src"); v.load(); v.remove();
+  }
+}
 const COLORS = ["#FFD23F", "#FF4D4D", "#3DDC84", "#4DA3FF", "#FFFFFF"];
 
 // Two swings next to each other (or on top of each other) with shared controls.
@@ -287,6 +350,10 @@ export default function VideoCompare({
   const [exporting, setExporting] = useState<number | null>(null);
   const [result, setResult] = useState<{ url: string; ext: string; type: string } | null>(null);
   const [savingSketch, setSavingSketch] = useState(false);
+  const [positions, setPositions] = useState<Record<string, PositionTimes>>({});
+  const [finding, setFinding] = useState<number | null>(null);
+  const [posSet, setPosSet] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   useEffect(() => { setNative(Capacitor.isNativePlatform()); }, []);
 
   const lv = useRef<HTMLVideoElement | null>(null);
@@ -314,8 +381,10 @@ export default function VideoCompare({
   // Saved impact marks (this device) plus any the video already carries.
   useEffect(() => {
     const m: Record<string, number | null> = {};
-    for (const c of clips) m[c.id] = readImpact(c.id, c.impact);
+    const ps: Record<string, PositionTimes> = {};
+    for (const c of clips) { m[c.id] = readImpact(c.id, c.impact); ps[c.id] = readPositions(c.id); }
     setImpacts(m);
+    setPositions(ps);
   }, [clips]);
   const impL = impacts[left.id] ?? null;
   const impR = impacts[right.id] ?? null;
@@ -379,6 +448,65 @@ export default function VideoCompare({
     const clip = which === "L" ? left : right;
     try { window.localStorage.removeItem(`bmp_impact_${clip.id}`); } catch {}
     setImpacts((m) => ({ ...m, [clip.id]: clip.impact ?? null }));
+  }
+
+  // ---------- swing positions (P1-P10) ----------
+  // P7 is the impact mark, so the two always agree.
+  function posOf(clip: CompareClip, k: PKey): number | null {
+    if (k === "P7") return impacts[clip.id] ?? positions[clip.id]?.P7 ?? null;
+    return positions[clip.id]?.[k] ?? null;
+  }
+  function storePos(clip: CompareClip, k: PKey, t: number) {
+    if (k === "P7") {
+      try { window.localStorage.setItem(`bmp_impact_${clip.id}`, String(t)); } catch {}
+      setImpacts((m) => ({ ...m, [clip.id]: t }));
+      return;
+    }
+    setPositions((m) => {
+      const next = { ...(m[clip.id] || {}), [k]: t };
+      savePositions(clip.id, next);
+      return { ...m, [clip.id]: next };
+    });
+  }
+  async function tapPosition(k: PKey) {
+    pauseBoth();
+    const lt0 = lv.current?.currentTime ?? 0, rt0 = rv.current?.currentTime ?? 0;
+    if (posSet) {
+      const a = Math.round(lt0 * 100) / 100, b = Math.round(rt0 * 100) / 100;
+      storePos(left, k, a);
+      if (right.id !== left.id) storePos(right, k, b);
+      setMsg(`${k} (${P_NAMES[k]}) set at the current frame of each video.`);
+      return;
+    }
+    const a = posOf(left, k), b = posOf(right, k);
+    if (a == null && b == null) { setMsg(`${k} is not set yet. Tap Find, or turn on Set and tap ${k} on the frame you want.`); return; }
+    await Promise.all([a != null ? seekTo(lv.current, a) : Promise.resolve(), b != null ? seekTo(rv.current, b) : Promise.resolve()]);
+    if (a == null || b == null) setMsg(`${k} is only set on the ${a == null ? "right" : "left"} video. Turn on Set to place it on the other.`);
+    else setMsg(null);
+  }
+  async function findPositions() {
+    if (finding !== null) return;
+    pauseBoth();
+    setMsg(null);
+    const todo = left.id === right.id ? [left] : [left, right];
+    let found = 0;
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const clip = todo[i];
+        const res = await scanSwing(clip.url, (f) => setFinding((i + f) / todo.length));
+        if (!res) continue;
+        found++;
+        const next: PositionTimes = { ...(positions[clip.id] || {}) };
+        for (const k of ["P1", "P4", "P10"] as PKey[]) if (res[k] != null) next[k] = res[k];
+        setPositions((m) => { const merged = { ...(m[clip.id] || {}), ...Object.fromEntries(Object.entries(next).filter(([k]) => k !== "P7")) }; savePositions(clip.id, merged as PositionTimes); return { ...m, [clip.id]: merged as PositionTimes }; });
+        if (res.P7 != null && impacts[clip.id] == null) storePos(clip, "P7", res.P7);
+      }
+      setMsg(found ? "Positions found. Check them and adjust any that are off." : "Could not read the swing automatically. Turn on Set and place the positions by hand.");
+    } catch {
+      setMsg("Could not read the swing automatically. Turn on Set and place the positions by hand.");
+    } finally {
+      setFinding(null);
+    }
   }
 
   // ---------- drawing ----------
@@ -567,6 +695,15 @@ export default function VideoCompare({
   });
   const sel: React.CSSProperties = { width: "100%", background: "rgba(255,255,255,0.1)", color: "#FFF", border: "1px solid rgba(255,255,255,0.2)", borderRadius: 8, padding: "8px 6px", fontSize: 12 };
 
+  const chip = (k: PKey) => {
+    const a = posOf(left, k) != null, b = posOf(right, k) != null;
+    const both = a && b, any = a || b;
+    return (
+      <button key={k} onClick={() => tapPosition(k)} title={`${k} ${P_NAMES[k]}`}
+        style={{ ...btn(both, true), padding: "7px 9px", opacity: any ? 1 : 0.45, border: posSet ? "1px dashed #FFD23F" : "none" }}>{k}</button>
+    );
+  };
+
   const videoEl = (which: "L" | "R", clip: CompareClip, style: React.CSSProperties) => {
     const ref = which === "L" ? lv : rv;
     const tRef = which === "L" ? ltRef : rtRef;
@@ -594,6 +731,7 @@ export default function VideoCompare({
 
   const markerRow = (clip: CompareClip, d: number, imp: number | null) => (
     <div style={{ position: "relative", height: 0 }}>
+      {d > 0 && P_ALL.filter((k) => k !== "P7").map((k) => { const pt = positions[clip.id]?.[k]; return pt == null ? null : <div key={k} title={`${k} ${P_NAMES[k]}`} style={{ position: "absolute", left: `${(pt / d) * 100}%`, top: -18, width: 2, height: 12, background: "rgba(255,255,255,0.65)", borderRadius: 1, transform: "translateX(-1px)" }} />; })}
       {d > 0 && imp != null && <div title="Impact" style={{ position: "absolute", left: `${(imp / d) * 100}%`, top: -22, width: 3, height: 16, background: "#FFD23F", borderRadius: 2, transform: "translateX(-1px)" }} />}
       {d > 0 && (clip.comments || []).map((n, i) => <div key={i} title={n.text} style={{ position: "absolute", left: `${(n.t / d) * 100}%`, top: -22, width: 8, height: 8, background: "#4DA3FF", borderRadius: "50%", transform: "translateX(-4px)" }} />)}
     </div>
@@ -703,6 +841,21 @@ export default function VideoCompare({
           Tip: tap <strong>Mark impact</strong> on each swing at the moment of impact. Then both swings play in sync and move together.
         </div>
       )}
+
+      <div style={{ background: "rgba(255,255,255,0.06)", borderRadius: 12, padding: "8px 10px", margin: "10px 0" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span style={{ color: "#FFF", fontSize: 13, fontWeight: 700, marginRight: 2 }}>Positions</span>
+          {P_MAIN.map((k) => chip(k))}
+          <button style={btn(showMore, true)} onClick={() => setShowMore((v) => !v)} aria-label="Show more positions">{showMore ? "Less" : "More"}</button>
+          <span style={{ flex: 1 }} />
+          <button style={btn(false, true)} disabled={finding !== null} onClick={findPositions}>{finding !== null ? `Finding ${Math.round(finding * 100)}%` : "Find"}</button>
+          <button style={btn(posSet, true)} onClick={() => setPosSet((v) => !v)}>Set</button>
+        </div>
+        {showMore && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>{P_MORE.map((k) => chip(k))}</div>}
+        <div style={{ color: "#9FB0A6", fontSize: 11, marginTop: 6 }}>
+          {posSet ? "Set is on: move each video to the frame you want, then tap the position." : "Tap a position to jump both swings to it. Find places P1, P4, P7 and P10 for you."}
+        </div>
+      </div>
 
       <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
         {playing ? <button style={btn(true)} onClick={pauseBoth}>Pause both</button> : <button style={btn(true)} onClick={aligned ? playAligned : playBoth}>{aligned ? "Play synced" : "Play both"}</button>}
