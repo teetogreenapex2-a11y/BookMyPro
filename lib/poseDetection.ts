@@ -122,6 +122,9 @@ export function getHipWidth(points: Point[]): number | null {
   return Math.hypot(points[7].x - points[6].x, points[7].y - points[6].y);
 }
 
+// Remembered across frames of the video being drawn: widest shoulders seen and whether the golfer has his back to the camera.
+const camState: { maxW: number; away: boolean | null } = { maxW: 0, away: null };
+
 export function drawPoseSkeleton(
   ctx: CanvasRenderingContext2D,
   points: Point[],
@@ -283,6 +286,13 @@ function drawAnatomicalBones(
   if (ok(0) && ok(1) && ok(12)) {
     const dn = (P[12].x - (P[0].x + P[1].x) / 2) * shY.e.x + (P[12].y - (P[0].y + P[1].y) / 2) * shY.e.y;
     if (Math.abs(dn) > u * 0.02) frontSgn = dn > 0 ? 1 : -1;
+  }
+  // Once the shoulders are clearly turned (top of the backswing, finish), the nose is a poor guide
+  // (cap, head turned away). The head then looks in line with the chest, and which way the chest
+  // faces comes from which shoulder is nearer the camera: left shoulder farther = facing screen-right.
+  if (ok(0) && ok(1) && Math.abs(shY.sin) > 0.4 && Math.abs(shY.e.x) > 0.2) {
+    const fs = Zv(0) - Zv(1) > 0 ? 1 : -1;
+    frontSgn = fs * (shY.e.x > 0 ? 1 : -1);
   }
 
   const drawLeg = (h: number, k: number, a: number, heel: number, toe: number) => {
@@ -506,20 +516,18 @@ function drawAnatomicalBones(
         const tl = perp(a); // sideways across the torso - independent of the head's own tilt
         const noseOff = ((nose.x - S.x) * tl.x + (nose.y - S.y) * tl.y) / (r * 1.1);
         const fromNose = clamp(noseOff * ((tl.x * lx0.x + tl.y * lx0.y) >= 0 ? 1 : -1), -1, 1);
-        let tx = Math.abs(fromNose) >= Math.abs(fromShoulders) ? fromNose : fromShoulders;
-        // Finish: a right-handed golfer's hands wrap up beside the lead (left) shoulder and the head
-        // turns to look down the target line, the same way the hands went. The nose reading is
-        // unreliable there (cap, head turned away from the camera), so follow the hands instead.
-        // At the top of the backswing the hands are over the right shoulder, so this never triggers.
-        if (ok(4) && ok(5) && ok(0) && ok(1)) {
-          const wm = { x: (P[4].x + P[5].x) / 2, y: (P[4].y + P[5].y) / 2 };
-          const sw = Math.max(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y), u * 0.5);
-          const above = P[4].y < S.y && P[5].y < S.y;
-          const dL = Math.hypot(wm.x - P[0].x, wm.y - P[0].y), dR = Math.hypot(wm.x - P[1].x, wm.y - P[1].y);
-          const side = ((wm.x - S.x) * lx0.x + (wm.y - S.y) * lx0.y) / sw;
-          if (above && dL < dR && Math.abs(side) > 0.35) tx = clamp(Math.sign(side) * 0.85, -1, 1);
+        const tx = sinS > 0.4 ? fromShoulders : Math.abs(fromNose) >= Math.abs(fromShoulders) ? fromNose : fromShoulders;
+        // Which way the golfer faces the camera comes from the left/right labels at the frame where the
+        // shoulders are widest (squarest to the camera): left shoulder on the screen-right = facing the
+        // camera, on the screen-left = back to the camera. The nose depth is too unreliable for this.
+        if (ok(0) && ok(1)) {
+          const swd = Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y);
+          if (swd >= camState.maxW * 0.9) {
+            if (swd > camState.maxW) camState.maxW = swd;
+            if (Math.abs(P[1].x - P[0].x) > swd * 0.8) camState.away = P[0].x < P[1].x;
+          }
         }
-        const facing = noseDepth < u * 0.08 || Math.abs(tx) > 0.45;
+        const facing = camState.away === null ? noseDepth < u * 0.08 : !camState.away;
         const eyeSpread = Math.sqrt(Math.max(0, 1 - tx * tx));
         // The nose is at the front of the face, so the skull sits back behind it - and the
         // neck is drawn to that skull position so head and spine stay joined.
